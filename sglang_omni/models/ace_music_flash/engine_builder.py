@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """SGLang engine builder for ACE Music's Qwen3.5 language model."""
 
+import atexit
 import json
+import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from sglang.srt.models.qwen3_5 import Qwen3_5ForConditionalGeneration
 from sglang.srt.server_args import ServerArgs
+from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
 
 from sglang_omni.model_runner.base import ModelRunner
 from sglang_omni.model_runner.model_worker import ModelWorker
@@ -24,6 +27,7 @@ from sglang_omni.models.ace_music_flash.sglang_request_builder import (
     AceMusicFlashRequestBuilder,
 )
 from sglang_omni.proto.request import StagePayload
+from sglang_omni.scheduling.bootstrap import InfrastructureOptions
 from sglang_omni.scheduling.engine_factory import GenerationDefaults, TtsEngineBuilder
 from sglang_omni.scheduling.omni_scheduler import OmniScheduler
 from sglang_omni.scheduling.sglang_backend.output_processor import SGLangOutputProcessor
@@ -40,6 +44,9 @@ class AceMusicFlashEngineBuilder(TtsEngineBuilder[AceMusicFlashARRequestData]):
 
     def __init__(self) -> None:
         self.model_override_args = "{}"
+        self.checkpoint_root: Path | None = None
+        self.checkpoint_overlay: tempfile.TemporaryDirectory | None = None
+        self.speculative_decoding_enabled = False
 
     def resolve_checkpoint(self, model_path: str) -> str:
         checkpoint = Path(resolve_local_checkpoint(model_path)).resolve()
@@ -51,8 +58,26 @@ class AceMusicFlashEngineBuilder(TtsEngineBuilder[AceMusicFlashARRequestData]):
                 )
             else:
                 pass
-        self.model_override_args = self.loop_config_overrides(language_model)
-        return str(language_model)
+        overrides = json.loads(self.loop_config_overrides(language_model))
+        model_config = json.loads(
+            (language_model / "config.json").read_text(encoding="utf-8")
+        )
+        model_config["text_config"].update(overrides["text_config"])
+        self.checkpoint_root = checkpoint
+        self.checkpoint_overlay = tempfile.TemporaryDirectory(
+            prefix="sglang-omni-ace-music-"
+        )
+        overlay = Path(self.checkpoint_overlay.name) / "lm"
+        overlay.mkdir()
+        for source in language_model.iterdir():
+            if source.name == "config.json":
+                pass
+            else:
+                (overlay / source.name).symlink_to(
+                    source, target_is_directory=source.is_dir()
+                )
+        (overlay / "config.json").write_text(json.dumps(model_config), encoding="utf-8")
+        return str(overlay)
 
     @staticmethod
     def loop_config_overrides(language_model: Path) -> str:
@@ -117,8 +142,6 @@ class AceMusicFlashEngineBuilder(TtsEngineBuilder[AceMusicFlashARRequestData]):
             raise ValueError("ACE Music requires a CUDA device")
         elif int(overrides.get("tp_size", 1)) != 1:
             raise ValueError("ACE Music currently requires tp_size=1")
-        elif overrides.get("speculative_algorithm") is not None:
-            raise ValueError("ACE Music does not support speculative decoding")
         elif (
             overrides.get("dtype") not in {"bfloat16", "bf16", "auto"}
             or overrides.get("quantization") is not None
@@ -146,6 +169,51 @@ class AceMusicFlashEngineBuilder(TtsEngineBuilder[AceMusicFlashARRequestData]):
         overrides["enable_custom_logit_processor"] = True
         overrides["disable_radix_cache"] = True
         overrides["chunked_prefill_size"] = 0
+        algorithm = SpeculativeAlgorithm.from_string(
+            overrides.get("speculative_algorithm")
+        )
+        draft_model_path = overrides.get("speculative_draft_model_path")
+        if algorithm.is_none():
+            if draft_model_path is not None:
+                raise ValueError(
+                    "ACE Music speculative_draft_model_path requires "
+                    "speculative_algorithm=DSPARK"
+                )
+            else:
+                self.speculative_decoding_enabled = False
+        elif not algorithm.is_dspark():
+            raise ValueError("ACE Music speculative decoding supports DSPARK")
+        else:
+            if draft_model_path is None:
+                if self.checkpoint_dir is None:
+                    raise RuntimeError(
+                        "ACE Music checkpoint path must resolve before DSpark setup"
+                    )
+                else:
+                    pass
+                if self.checkpoint_root is None:
+                    raise RuntimeError(
+                        "ACE Music checkpoint root has not been resolved"
+                    )
+                else:
+                    pass
+                draft_path = self.checkpoint_root / "drafter"
+                if not draft_path.is_dir():
+                    raise FileNotFoundError(
+                        f"ACE Music DSpark drafter was not found at {draft_path}"
+                    )
+                else:
+                    overrides["speculative_draft_model_path"] = str(draft_path)
+            else:
+                pass
+            overrides["speculative_algorithm"] = SpeculativeAlgorithm.DSPARK.name
+            self.speculative_decoding_enabled = True
+
+    def infra_kwargs(self) -> InfrastructureOptions:
+        if self.speculative_decoding_enabled:
+            return {"supports_speculative_decoding": True}
+        else:
+            return {}
 
     def setup_model(
         self,
@@ -192,13 +260,25 @@ def create_ar_executor(
     server_args_overrides: Mapping[str, object] | None = None,
 ) -> OmniScheduler:
     builder = AceMusicFlashEngineBuilder()
-    scheduler = builder.build(
-        model_path,
-        device=device,
-        gpu_id=gpu_id,
-        dtype="bfloat16",
-        server_args_overrides=server_args_overrides,
-    )
+    try:
+        scheduler = builder.build(
+            model_path,
+            device=device,
+            gpu_id=gpu_id,
+            dtype="bfloat16",
+            server_args_overrides=server_args_overrides,
+        )
+    except BaseException:
+        if builder.checkpoint_overlay is not None:
+            builder.checkpoint_overlay.cleanup()
+        else:
+            pass
+        raise
+    else:
+        if builder.checkpoint_overlay is not None:
+            atexit.register(builder.checkpoint_overlay.cleanup)
+        else:
+            pass
     return scheduler
 
 

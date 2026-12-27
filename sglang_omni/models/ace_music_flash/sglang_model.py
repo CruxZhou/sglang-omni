@@ -367,6 +367,10 @@ class AceMusicFlashForConditionalGeneration(Qwen3_5ForConditionalGeneration):
         self.loop_depth = depth
         self.logical_layout = layout
 
+    def set_dspark_layers_to_capture(self, layer_ids: list[int]) -> None:
+        """Use Qwen3.5's hidden-state capture hook for SGLang DSpark."""
+        self.set_dflash_layers_to_capture(layer_ids)
+
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         first_occurrence = {
             physical: self.logical_layout.index(physical)

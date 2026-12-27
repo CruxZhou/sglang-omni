@@ -111,6 +111,18 @@ def test_music_stage_masks_text_and_stops_at_its_music_token_budget() -> None:
     assert int(torch.isfinite(logits[0]).sum()) == 1
 
 
+def test_music_budget_counts_music_tokens_after_a_speculative_boundary() -> None:
+    request = make_request(
+        [THINK_START_TOKEN_ID, THINK_END_TOKEN_ID, 42, MUSIC_TOKEN_START],
+        use_abc=False,
+        max_music_tokens=2,
+    )
+    logits = process(request, torch.zeros((1, VOCAB_SIZE)))
+
+    assert torch.isneginf(logits[0, EOS_TOKEN_ID])
+    assert torch.isfinite(logits[0, MUSIC_TOKEN_START + 1])
+
+
 def test_marker_position_uses_the_latest_completed_stage_marker() -> None:
     assert marker_position([1, 2, 3, 1, 2, 3], [1, 2]) == 3
     assert marker_position([1, 2, 3], [3, 4]) == -1

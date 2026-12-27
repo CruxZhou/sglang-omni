@@ -98,7 +98,15 @@ class AceMusicFlashLogitsProcessor(CustomLogitProcessor):
                 else:
                     stage_start = think_end_position + len(think_end_ids)
                 stage_limit = int(parameters["max_music_tokens"])
-            stage_count = len(output_ids) - stage_start
+            if stage == "music":
+                stage_count = sum(
+                    int(parameters["music_token_start"])
+                    <= token_id
+                    <= int(parameters["music_token_end"])
+                    for token_id in output_ids[stage_start:]
+                )
+            else:
+                stage_count = len(output_ids) - stage_start
             policy = SAMPLING_DEFAULTS[stage]
             if stage == "music":
                 temperature = float(parameters["music_temperature"])

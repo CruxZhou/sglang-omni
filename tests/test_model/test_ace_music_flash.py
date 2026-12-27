@@ -67,6 +67,8 @@ def test_speech_route_generates_music_with_and_without_abc(
             "127.0.0.1",
             "--port",
             str(port),
+            "--ace_music_ar.engine.speculative_algorithm",
+            "DSPARK",
         ],
         server_log_file(tmp_path_factory, "ace_music_flash"),
         port,
