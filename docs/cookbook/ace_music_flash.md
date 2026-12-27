@@ -49,7 +49,7 @@ stages:
 
 SGLang reads the draft block size from the checkpoint. `speculative_dspark_block_size` can override it. ACE uses SGLang's DSpark worker and target verification path. The model exposes Qwen3.5's existing hidden-state capture hook so the drafter can consume target states.
 
-ACE plan, ABC, and music-token constraints still run in the custom logits processor. SGLang applies the committed request's current-stage constraints to every verify row in a DSpark block. If a block crosses a stage delimiter, the stage changes for the next block, so a few tokens after that delimiter can still follow the preceding stage's constraints. Music-token duration accounting counts generated music tokens only. SGLang's sampled speculative path does not use the request sampling seed unless deterministic inference is enabled.
+ACE plan, ABC, and music-token constraints run in the custom logits processor. SGLang gives every verify row in a DSpark block the same committed token history. A block can therefore continue to apply the previous stage's constraints after a delimiter or stage limit, or continue sampling music tokens after reaching the requested budget. The AR adapter caps the music-token list at the budget before passing it to the acoustic stage. Use default decoding when stage boundaries must take effect on the next token. The sampled speculative path honors the request seed only when SGLang runs in deterministic mode.
 
 ## Generate audio
 
