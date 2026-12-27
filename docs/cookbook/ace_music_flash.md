@@ -34,11 +34,11 @@ sgl-omni serve \
   --port 8000
 ```
 
-`flash-linear-attention` is optional. When installed in the Omni environment, the acoustic Qwen3.5 towers can use its fused GDN and causal convolution operators. Without it, the implementation uses the Transformers and PyTorch operations included in the regular runtime dependencies. DiT CUDA Graph capture is enabled by default. It can be disabled with `stages.ace_music_acoustic.factory.use_cudagraph: false`.
+The acoustic Qwen3.5 towers use `flash-linear-attention` for GDN and `causal-conv1d` for causal convolution when those optional packages are installed. The regular runtime provides Transformers and PyTorch fallbacks. DiT CUDA Graph capture is enabled by default. It can be disabled with `stages.ace_music_acoustic.factory.use_cudagraph: false`.
 
 ## DSpark decoding
 
-The checkpoint includes a Qwen3 DSpark drafter under `drafter/`. Enable it through the regular SGLang engine settings:
+The checkpoint includes a Qwen3 DSpark drafter under `drafter/`. DSpark is experimental and off by default. Enable it through the regular SGLang engine settings:
 
 ```yaml
 stages:
@@ -60,7 +60,7 @@ curl -fS -X POST http://localhost:8000/v1/audio/speech \
   -H 'Content-Type: application/json' \
   -d '{
     "model": "ace-music-v1-flash",
-    "input": "[Verse]\\nLight comes over the hill\\nWe follow the morning road",
+    "input": "[Verse]\nLight comes over the hill\nWe follow the morning road",
     "instructions": "Warm folk-pop, acoustic guitar, steady drums, bright lead vocal",
     "response_format": "wav",
     "stage_params": {
@@ -96,11 +96,11 @@ pytest -q tests/unit_test/test_stage_device_contract.py -k ace_music_flash
 
 The unit cases cover loop depths 1, 2, and 3; loop config overlays; bundled drafter discovery and speculative worker capability; plan, ABC, and music-token constraints; per-request batching; request validation; stage configuration; typed payload loop behavior; and overlap-add timeline output across a 300-token audio sequence.
 
-For a full GPU and checkpoint check, point the test at a downloaded BF16 repository. It starts Omni with DSpark enabled, requests a 12-second non-ABC song and a 2-second ABC song, then checks WAV decoding, sample rate, stereo channels, finite values, and non-silent output.
+For an end-to-end check, point the test at a downloaded BF16 repository. It starts Omni with the default decoder and with DSpark enabled in separate server runs. Each run requests a 12-second song without ABC and a 2-second song with ABC, then checks WAV decoding, sample rate, stereo channels, duration, finite values, and non-silent output.
 
 ```bash
 ACE_MUSIC_MODEL_PATH=/path/to/ACE-Music-V1-Flash pytest -q \
   tests/test_model/test_ace_music_flash.py
 ```
 
-The end-to-end case needs one CUDA device and the official BF16 checkpoint with `drafter/`. It skips when `ACE_MUSIC_MODEL_PATH` is unset. On the local RTX 3090, the updated case passed a 12-second non-ABC request and a 2-second ABC request in 53 seconds including server startup. SGLang loaded `Qwen3DSparkModel` with `gamma=8` and `verify_num_draft_tokens=9`, captured the draft verify CUDA Graph, and reported accepted lengths from 1.75 to 6.22 tokens during the two requests. The responses decoded as finite, non-silent 48 kHz stereo WAV files. This run verifies integration and output validity. It is not an interleaved performance comparison against vLLM-Omni.
+The end-to-end test needs one CUDA device and the official BF16 checkpoint with `drafter/`. It skips when `ACE_MUSIC_MODEL_PATH` is unset.

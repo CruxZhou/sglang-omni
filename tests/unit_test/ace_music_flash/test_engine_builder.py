@@ -57,7 +57,6 @@ def test_loop_depth_uses_a_temporary_config_overlay(
         ],
         depth,
     )
-    assert builder.model_override_args == "{}"
     assert (
         json.loads((checkpoint / "lm" / "config.json").read_text())["text_config"][
             "num_hidden_layers"
@@ -82,6 +81,18 @@ def test_dspark_uses_the_checkpoint_drafter_and_framework_worker(
     )
     assert builder.speculative_decoding_enabled
     assert builder.infra_kwargs() == {"supports_speculative_decoding": True}
+
+
+def test_scheduler_shutdown_removes_only_the_checkpoint_overlay(tmp_path: Path) -> None:
+    checkpoint = make_checkpoint(tmp_path)
+    builder = AceMusicFlashEngineBuilder()
+    overlay = Path(builder.resolve_checkpoint(str(checkpoint)))
+
+    builder.extra_scheduler_callbacks()["shutdown_callback"]()
+
+    assert not overlay.parent.exists()
+    assert (checkpoint / "lm" / "config.json").is_file()
+    assert (checkpoint / "lm" / "loop" / "weights.safetensors").is_file()
 
 
 def test_dspark_requires_the_checkpoint_drafter(tmp_path: Path) -> None:

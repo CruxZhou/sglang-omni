@@ -4,6 +4,7 @@ import io
 import os
 import sys
 from pathlib import Path
+from subprocess import TimeoutExpired
 
 import httpx
 import numpy as np
@@ -51,26 +52,31 @@ def generate_audio(
 
 
 @pytest.mark.accelerator
+@pytest.mark.parametrize("use_dspark", [False, True], ids=["default", "dspark"])
 def test_speech_route_generates_music_with_and_without_abc(
     tmp_path_factory: pytest.TempPathFactory,
+    use_dspark: bool,
 ) -> None:
     port = find_available_port()
+    command = [
+        sys.executable,
+        "-m",
+        "sglang_omni.cli",
+        "serve",
+        "--model-path",
+        local_model_path(),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
+    ]
+    if use_dspark:
+        command.extend(["--ace_music_ar.engine.speculative_algorithm", "DSPARK"])
+    else:
+        pass
     process = start_server_from_cmd(
-        [
-            sys.executable,
-            "-m",
-            "sglang_omni.cli",
-            "serve",
-            "--model-path",
-            local_model_path(),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--ace_music_ar.engine.speculative_algorithm",
-            "DSPARK",
-        ],
-        server_log_file(tmp_path_factory, "ace_music_flash"),
+        command,
+        server_log_file(tmp_path_factory, f"ace_music_flash_dspark_{use_dspark}"),
         port,
         env={
             "PATH": os.pathsep.join(
@@ -82,7 +88,12 @@ def test_speech_route_generates_music_with_and_without_abc(
         music, music_rate = generate_audio(port, duration=12, use_abc=False)
         abc, abc_rate = generate_audio(port, duration=2, use_abc=True)
     finally:
-        stop_server(process)
+        # Let the launcher shut down its workers before signaling the process group.
+        process.terminate()
+        try:
+            process.wait(timeout=30)
+        except TimeoutExpired:
+            stop_server(process)
 
     for audio, sample_rate, duration_limit in (
         (music, music_rate, 12),

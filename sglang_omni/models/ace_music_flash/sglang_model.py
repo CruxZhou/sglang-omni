@@ -10,9 +10,10 @@ from pathlib import Path
 import torch
 import torch.nn.functional as functional
 from safetensors.torch import load_file
-from sglang.srt.configs.qwen3_5 import Qwen3_5Config
+from sglang.srt.configs.qwen3_5 import Qwen3_5Config, Qwen3_5TextConfig
 from sglang.srt.layers.layer_boundary.residual import batch as residual_batch
 from sglang.srt.layers.layernorm import GemmaRMSNorm
+from sglang.srt.layers.quantization.base_config import QuantizationConfig
 from sglang.srt.model_executor.forward_batch_info import ForwardBatch
 from sglang.srt.models.qwen3_5 import (
     Qwen3_5ForCausalLM,
@@ -40,7 +41,12 @@ EXPECTED_LOOP_LAYOUT = [8, 8, 8]
 class AceMusicFlashTextForCausalLM(Qwen3_5ForCausalLM):
     """Qwen3.5 text model that shares physical weights across logical loop visits."""
 
-    def __init__(self, config, quant_config=None, prefix: str = "") -> None:
+    def __init__(
+        self,
+        config: Qwen3_5TextConfig,
+        quant_config: QuantizationConfig | None = None,
+        prefix: str = "",
+    ) -> None:
         super().__init__(config, quant_config, prefix)
         model_path = Path(get_model().model_path)
         loop_config_path = model_path / "loop" / "config.json"
@@ -300,7 +306,7 @@ class AceMusicFlashForConditionalGeneration(Qwen3_5ForConditionalGeneration):
     def __init__(
         self,
         config: Qwen3_5Config,
-        quant_config=None,
+        quant_config: QuantizationConfig | None = None,
         prefix: str = "",
     ) -> None:
         config.language_model_only = True

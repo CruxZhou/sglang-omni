@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Text condition schema shared by ACE's autoregressive and acoustic stages."""
 
+from __future__ import annotations
+
 import json
 import math
 import re
 from dataclasses import asdict, dataclass
+from functools import cache
 
 try:
     from py3langid.langid import MODEL_FILE, LanguageIdentifier
@@ -14,13 +17,14 @@ except ImportError:
 else:
     pass
 
-if MODEL_FILE is None or LanguageIdentifier is None:
-    LANGUAGE_IDENTIFIER = None
-else:
-    LANGUAGE_IDENTIFIER = LanguageIdentifier.from_pickled_model(
-        MODEL_FILE, norm_probs=True
-    )
-    LANGUAGE_IDENTIFIER.set_languages(
+
+@cache
+def language_identifier() -> LanguageIdentifier | None:
+    if MODEL_FILE is None or LanguageIdentifier is None:
+        return None
+    else:
+        identifier = LanguageIdentifier.from_pickled_model(MODEL_FILE, norm_probs=True)
+    identifier.set_languages(
         [
             "en",
             "es",
@@ -74,6 +78,8 @@ else:
             "la",
         ]
     )
+    return identifier
+
 
 MUSIC_TOKEN_TASK_INSTRUCTION = (
     "Generate audio semantic tokens based on the given conditions:"
@@ -88,7 +94,7 @@ class Condition:
     lyrics: str
     duration_seconds: float
     bpm: str | int | float | None = None
-    timesignature: str | int | None = None
+    timesignature: str | int | float | None = None
     keyscale: str | None = None
     vocal_language: str | None = None
     caption_source: str = "cot"
@@ -154,7 +160,10 @@ def dit_language(planned_language: str | None, lyrics: str) -> str:
     language = (planned_language or "").split(",")[0].strip()
     if language and language not in {"unknown", "und", "zxx", "none", "null", "N/A"}:
         return language
-    elif LANGUAGE_IDENTIFIER is None:
+    else:
+        pass
+    identifier = language_identifier()
+    if identifier is None:
         if re.search(r"[\u4e00-\u9fff]", words):
             return "zh"
         elif re.search(r"[\u3040-\u30ff]", words):
@@ -164,7 +173,7 @@ def dit_language(planned_language: str | None, lyrics: str) -> str:
         else:
             return "en"
     else:
-        return LANGUAGE_IDENTIFIER.classify(words)[0]
+        return identifier.classify(words)[0]
 
 
 def format_condition(condition: Condition) -> tuple[str, str]:

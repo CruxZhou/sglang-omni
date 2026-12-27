@@ -1,5 +1,5 @@
 config_cls: AceMusicFlashPipelineConfig
-model_path: /path/to/ACE-Music-V1-Flash/models
+model_path: /path/to/ACE-Music-V1-Flash
 
 stages:
   ace_music_ar:

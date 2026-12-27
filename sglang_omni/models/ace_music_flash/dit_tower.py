@@ -4,9 +4,7 @@
 
 from __future__ import annotations
 
-import importlib
 import logging
-from importlib.util import find_spec
 from typing import Protocol
 
 import torch
@@ -14,6 +12,21 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 from transformers import Qwen3_5TextConfig
 from transformers.models.qwen3_5 import modeling_qwen3_5 as qwen
+
+try:
+    from causal_conv1d import causal_conv1d_fn
+except ImportError:
+    causal_conv1d_fn = None
+
+try:
+    from fla.ops.gated_delta_rule import chunk_gated_delta_rule
+except ImportError:
+    chunk_gated_delta_rule = None
+
+try:
+    from flash_attn import flash_attn_func
+except ImportError:
+    flash_attn_func = None
 
 logger = logging.getLogger(__name__)
 
@@ -56,25 +69,6 @@ class ChunkGatedDeltaRuleFunction(Protocol):
     ) -> tuple[Tensor, Tensor | None]: ...
 
 
-_FLASH_ATTENTION: FlashAttentionFunction | None = None
-_FLASH_ATTENTION_KNOWN: bool = False
-
-
-def resolve_flash_attention() -> FlashAttentionFunction | None:
-    global _FLASH_ATTENTION, _FLASH_ATTENTION_KNOWN
-    if not _FLASH_ATTENTION_KNOWN:
-        _FLASH_ATTENTION_KNOWN = True
-        if find_spec("flash_attn") is not None:
-            _FLASH_ATTENTION = getattr(
-                importlib.import_module("flash_attn"), "flash_attn_func", None
-            )
-        else:
-            pass
-    else:
-        pass
-    return _FLASH_ATTENTION
-
-
 def resolve_gdn_kernels(
     device: torch.device,
 ) -> tuple[
@@ -83,44 +77,20 @@ def resolve_gdn_kernels(
     str,
     str,
 ]:
-    """Select fastest available (causal_conv1d_fn, chunk_gated_delta_rule, conv_name, gdn_name)."""
+    """Select acoustic convolution and gated delta rule kernels."""
     if device.type != "cuda":
         return None, qwen.torch_chunk_gated_delta_rule, "torch_conv1d", "torch_gdn"
     else:
         pass
 
-    conv_fn = None
-    conv_name = "fused_4tap_conv1d"
-    if find_spec("causal_conv1d") is not None:
-        try:
-            from causal_conv1d import causal_conv1d_fn as _c1d
-
-            conv_fn = _c1d
-            conv_name = "causal_conv1d"
-        except ImportError:
-            pass
-    else:
-        pass
-
-    gdn_fn = getattr(qwen, "chunk_gated_delta_rule", None)
-    gdn_name = "transformers.chunk_gated_delta_rule" if gdn_fn is not None else ""
-    if gdn_fn is None:
-        try:
-            from fla.ops.gated_delta_rule import chunk_gated_delta_rule as _fla_gdn
-
-            gdn_fn = _fla_gdn
-            gdn_name = "fla.chunk_gated_delta_rule"
-        except ImportError:
-            pass
-    else:
-        pass
-    if gdn_fn is None:
+    conv_name = "causal_conv1d" if causal_conv1d_fn is not None else "torch_4tap_conv1d"
+    if chunk_gated_delta_rule is None:
         gdn_fn = qwen.torch_chunk_gated_delta_rule
         gdn_name = "torch_gdn"
     else:
-        pass
-
-    return conv_fn, gdn_fn, conv_name, gdn_name
+        gdn_fn = chunk_gated_delta_rule
+        gdn_name = "fla.chunk_gated_delta_rule"
+    return causal_conv1d_fn, gdn_fn, conv_name, gdn_name
 
 
 def load_refiner_buffers(
@@ -167,7 +137,9 @@ def refiner_attention(
 ) -> Tensor:
     """Attend audio rows [B, H, S_audio, D] to 16 learned refiner rows [H, 16, D]."""
     batch = query.shape[0]
-    flash = resolve_flash_attention() if attention == "flash_attention_2" else None
+    flash: FlashAttentionFunction | None = (
+        flash_attn_func if attention == "flash_attention_2" else None
+    )
     if flash is not None:
         key_rows = (
             keys.unsqueeze(0).expand(batch, -1, -1, -1).transpose(1, 2).contiguous()
@@ -305,7 +277,6 @@ class FusedGDNLayer(nn.Module):
             ).transpose(1, 2)
         else:
             # Zero-transpose [B, S, D] 4-tap causal depthwise conv + SiLU.
-            # Under torch.compile this lowers to a single coalesced Triton pointwise kernel.
             k = self.conv_kernel_size
             x_pad = F.pad(x_qkv, (0, 0, k - 1, 0))
             acc = x_pad[:, 0:seq_len].float() * self.conv_w_t[0]
@@ -443,9 +414,7 @@ class FusedAttnLayer(nn.Module):
             query_states, key_states, cos, sin
         )
 
-        flash = (
-            resolve_flash_attention() if self.attention == "flash_attention_2" else None
-        )
+        flash = flash_attn_func if self.attention == "flash_attention_2" else None
         if flash is not None:
             attn_out = flash(
                 query_states.transpose(1, 2),
@@ -505,7 +474,7 @@ class AceQwen35Tower(nn.Module):
         )
         attention = (
             "flash_attention_2"
-            if (device.type == "cuda" and resolve_flash_attention() is not None)
+            if (device.type == "cuda" and flash_attn_func is not None)
             else "sdpa"
         )
         config = Qwen3_5TextConfig.from_dict(dict(spec), attn_implementation=attention)

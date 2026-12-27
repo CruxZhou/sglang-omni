@@ -3,10 +3,11 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import torch
 from sglang.srt.managers.schedule_batch import Req
-from sglang.srt.sampling.sampling_params import SamplingParams
+from sglang.srt.sampling.sampling_params import TOP_K_ALL, SamplingParams
 from transformers import AutoTokenizer
 
 from sglang_omni.models.ace_music_flash.constants import (
@@ -32,6 +33,10 @@ from sglang_omni.scheduling.sglang_backend.request_data import SGLangARRequestDa
 @dataclass
 class AceMusicFlashARRequestData(SGLangARRequestData):
     request: AceMusicFlashRequest | None = None
+
+
+class AceMusicFlashResultAdapter(Protocol):
+    def __call__(self, request_data: AceMusicFlashARRequestData) -> StagePayload: ...
 
 
 class AceMusicFlashRequestBuilder:
@@ -78,7 +83,7 @@ class AceMusicFlashRequestBuilder:
             max_new_tokens=request.max_new_tokens,
             temperature=1.0,
             top_p=1.0,
-            top_k=1_073_741_824,
+            top_k=TOP_K_ALL,
             repetition_penalty=1.0,
             sampling_seed=request.seed,
             stop_token_ids={self.end_token},

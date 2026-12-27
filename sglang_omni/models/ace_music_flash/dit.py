@@ -18,12 +18,12 @@ from safetensors import safe_open
 from torch import Tensor, nn
 from transformers import AutoTokenizer
 
-from .condition import Condition, format_condition
-from .dit_model import FlowText2Music
-from .dit_noise import seeded_noise
-from .dit_sampling import flow_sample
-from .dit_tower import AceQwen35Tower
-from .timeline import WINDOW_FRAMES
+from sglang_omni.models.ace_music_flash.condition import Condition, format_condition
+from sglang_omni.models.ace_music_flash.dit_model import FlowText2Music
+from sglang_omni.models.ace_music_flash.dit_noise import seeded_noise
+from sglang_omni.models.ace_music_flash.dit_sampling import flow_sample
+from sglang_omni.models.ace_music_flash.dit_tower import AceQwen35Tower
+from sglang_omni.models.ace_music_flash.timeline import WINDOW_FRAMES
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ class AceMusicFlashDiT(nn.Module):
         assets: Path,
         device: torch.device | str,
         *,
-        use_cudagraph: bool = True,
+        use_cudagraph: bool,
     ) -> None:
         super().__init__()
         assets = Path(assets)
